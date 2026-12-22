@@ -1,13 +1,20 @@
 import fs from "node:fs";
+import path from "node:path";
 
 const apiKey = process.env.WIX_API_KEY;
 const siteId = process.env.WIX_SITE_ID;
 const memberId = process.env.WIX_MEMBER_ID;
-const runDate = process.env.RUN_DATE || new Date().toISOString().slice(0, 10);
+const runDate = (process.env.RUN_DATE || new Date().toISOString().slice(0, 10)).slice(0, 10);
+const publishMode = (process.env.PUBLISH_MODE || "draft").toLowerCase();
 
 if (!apiKey || !siteId || !memberId) {
   throw new Error("Missing WIX_API_KEY, WIX_SITE_ID, or WIX_MEMBER_ID");
 }
+
+const queueDir = path.resolve("queue");
+const publishedDir = path.resolve("published");
+fs.mkdirSync(queueDir, { recursive: true });
+fs.mkdirSync(publishedDir, { recursive: true });
 
 const headers = {
   Authorization: apiKey,
@@ -15,7 +22,11 @@ const headers = {
   "Content-Type": "application/json",
 };
 
-async function uploadImageBytesToWix(filePath, mimeType, fileName) {
+function cleanNoEmDash(text = "") {
+  return String(text).replace(/\u2014/g, ", ").replace(/\s{2,}/g, " ").trim();
+}
+
+async function uploadImageFileToWix(filePath, mimeType, fileName) {
   const bytes = fs.readFileSync(filePath);
   const urlRes = await fetch("https://www.wixapis.com/site-media/v1/files/generate-upload-url", {
     method: "POST",
@@ -48,10 +59,87 @@ async function uploadImageBytesToWix(filePath, mimeType, fileName) {
   return fileId;
 }
 
+function buildRicosDraft(title, paragraphs) {
+  const nodes = paragraphs.map((p) => ({
+    type: "PARAGRAPH",
+    nodes: [{ type: "TEXT", textData: { text: cleanNoEmDash(p) } }],
+  }));
+  return {
+    title: cleanNoEmDash(title),
+    memberId,
+    richContent: { nodes },
+  };
+}
+
 async function run() {
-  console.log(`Checking Pressmark queue for date: ${runDate}`);
-  console.log(`Target Wix site: ${siteId}, member: ${memberId}`);
-  console.log("Starter script ready: wire your Pressmark queue/Firestore read here before live runs.");
+  const files = fs
+    .readdirSync(queueDir)
+    .filter((f) => f.endsWith(".json"))
+    .sort();
+
+  const candidates = files
+    .map((file) => ({
+      file,
+      fullPath: path.join(queueDir, file),
+      data: JSON.parse(fs.readFileSync(path.join(queueDir, file), "utf8")),
+    }))
+    .filter((item) => (item.data.status || "queued") === "queued")
+    .filter((item) => !item.data.publishDate || item.data.publishDate <= runDate);
+
+  if (candidates.length === 0) {
+    console.log(`No queued posts eligible for ${runDate}.`);
+    return;
+  }
+
+  const next = candidates[0];
+  let mediaId;
+  if (next.data.imageFile) {
+    const imgPath = path.join(queueDir, next.data.imageFile);
+    if (fs.existsSync(imgPath)) {
+      const mimeType = next.data.imageMimeType || "image/jpeg";
+      mediaId = await uploadImageFileToWix(imgPath, mimeType, path.basename(imgPath));
+    }
+  }
+
+  const draftPayload = {
+    draftPost: {
+      ...buildRicosDraft(next.data.title, next.data.paragraphs || []),
+      excerpt: cleanNoEmDash(next.data.excerpt || ""),
+      ...(mediaId ? { media: { wixMedia: { image: { id: mediaId } } } } : {}),
+    },
+  };
+
+  const createRes = await fetch("https://www.wixapis.com/blog/v3/draft-posts", {
+    method: "POST",
+    headers,
+    body: JSON.stringify(draftPayload),
+  });
+  if (!createRes.ok) {
+    throw new Error(`create draft failed: ${createRes.status} ${await createRes.text()}`);
+  }
+  const created = await createRes.json();
+  const draftId = created?.draftPost?.id;
+  console.log(`Created Wix draft ${draftId} for "${next.data.title}"`);
+
+  if (publishMode === "live" && draftId) {
+    const pubRes = await fetch(`https://www.wixapis.com/blog/v3/draft-posts/${draftId}/publish`, {
+      method: "POST",
+      headers,
+    });
+    if (!pubRes.ok) {
+      throw new Error(`publish draft failed: ${pubRes.status} ${await pubRes.text()}`);
+    }
+    console.log(`Published Wix draft ${draftId} live.`);
+  }
+
+  next.data.status = publishMode === "live" ? "published" : "drafted";
+  next.data.wixDraftId = draftId;
+  next.data.processedAt = new Date().toISOString();
+
+  const destPath = path.join(publishedDir, next.file);
+  fs.writeFileSync(destPath, JSON.stringify(next.data, null, 2));
+  fs.unlinkSync(next.fullPath);
+  console.log(`Moved ${next.file} to published/`);
 }
 
 run().catch((err) => {
