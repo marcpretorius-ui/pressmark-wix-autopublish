@@ -43,7 +43,10 @@ async function uploadImageFileToWix(filePath, mimeType, fileName) {
   }
   const { uploadUrl } = await urlRes.json();
 
-  const putRes = await fetch(`${uploadUrl}?filename=${encodeURIComponent(fileName)}`, {
+  const putUrl = new URL(uploadUrl);
+  putUrl.searchParams.set("filename", fileName);
+
+  const putRes = await fetch(putUrl.toString(), {
     method: "PUT",
     headers: { "Content-Type": mimeType },
     body: bytes,
@@ -56,6 +59,7 @@ async function uploadImageFileToWix(filePath, mimeType, fileName) {
   if (!fileId) {
     throw new Error("Wix upload did not return file.id");
   }
+  console.log(`Uploaded cover image ${fileName} to Wix Media (${fileId})`);
   return fileId;
 }
 
@@ -152,11 +156,15 @@ async function run() {
 
   const next = candidates[0];
   let mediaId;
+  let queuedImgPath;
   if (next.data.imageFile) {
     const imgPath = path.join(queueDir, next.data.imageFile);
     if (fs.existsSync(imgPath)) {
+      queuedImgPath = imgPath;
       const mimeType = next.data.imageMimeType || "image/jpeg";
       mediaId = await uploadImageFileToWix(imgPath, mimeType, path.basename(imgPath));
+    } else {
+      console.warn(`Cover image file not found in queue/: ${next.data.imageFile}`);
     }
   }
 
@@ -164,7 +172,15 @@ async function run() {
     draftPost: {
       ...buildRicosDraft(next.data.title, next.data.paragraphs || []),
       excerpt: cleanNoEmDash(next.data.excerpt || ""),
-      ...(mediaId ? { media: { wixMedia: { image: { id: mediaId } } } } : {}),
+      ...(mediaId
+        ? {
+            media: {
+              wixMedia: { image: { id: mediaId } },
+              displayed: true,
+              custom: true,
+            },
+          }
+        : {}),
     },
   };
 
@@ -193,12 +209,21 @@ async function run() {
 
   next.data.status = publishMode === "live" ? "published" : "drafted";
   next.data.wixDraftId = draftId;
+  if (mediaId) {
+    next.data.wixMediaId = mediaId;
+  }
   next.data.processedAt = new Date().toISOString();
 
   const destPath = path.join(publishedDir, next.file);
   fs.writeFileSync(destPath, JSON.stringify(next.data, null, 2));
   fs.unlinkSync(next.fullPath);
   console.log(`Moved ${next.file} to published/`);
+
+  if (queuedImgPath && fs.existsSync(queuedImgPath)) {
+    const imgDestPath = path.join(publishedDir, path.basename(queuedImgPath));
+    fs.renameSync(queuedImgPath, imgDestPath);
+    console.log(`Moved ${path.basename(queuedImgPath)} to published/`);
+  }
 }
 
 run().catch((err) => {
