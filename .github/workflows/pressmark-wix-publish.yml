@@ -21,7 +21,7 @@ jobs:
   publish-post:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
+      - name: Checkout repository 
         uses: actions/checkout@v4
 
       - name: Setup Node.js
@@ -34,8 +34,8 @@ jobs:
           WIX_API_KEY: ${{ secrets.WIX_API_KEY }}
           WIX_SITE_ID: "24bc1ed7-4ee0-4812-be41-a2f8f3daa69e"
           WIX_MEMBER_ID: "334d52a9-2a98-462b-8394-ce1bd87653d5"
-          RUN_DATE: ${{ inputs.run_date || github.run_id }}
-          PUBLISH_MODE: ${{ inputs.publish_mode || 'draft' }}
+          RUN_DATE: ${{ inputs.run_date || '' }}
+          PUBLISH_MODE: ${{ inputs.publish_mode || 'live' }}
         run: |
           node scripts/publish-next-wix-post.mjs
 
