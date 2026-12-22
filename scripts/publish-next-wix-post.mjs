@@ -59,11 +59,70 @@ async function uploadImageFileToWix(filePath, mimeType, fileName) {
   return fileId;
 }
 
-function buildRicosDraft(title, paragraphs) {
-  const nodes = paragraphs.map((p) => ({
-    type: "PARAGRAPH",
-    nodes: [{ type: "TEXT", textData: { text: cleanNoEmDash(p) } }],
-  }));
+function buildRicosDraft(title, paragraphs = []) {
+  const nodes = [];
+  let bulletBuffer = [];
+
+  const flushBullets = () => {
+    if (bulletBuffer.length === 0) return;
+    nodes.push({
+      type: "BULLETED_LIST",
+      nodes: bulletBuffer.map((item) => ({
+        type: "LIST_ITEM",
+        nodes: [
+          {
+            type: "PARAGRAPH",
+            nodes: [{ type: "TEXT", textData: { text: cleanNoEmDash(item), decorations: [] } }],
+          },
+        ],
+      })),
+      bulletedListData: { indentation: 0 },
+    });
+    nodes.push({ type: "PARAGRAPH" });
+    bulletBuffer = [];
+  };
+
+  for (const rawLine of paragraphs) {
+    const line = cleanNoEmDash(rawLine);
+    if (!line) continue;
+
+    if (line.startsWith("- ") || line.startsWith("* ")) {
+      bulletBuffer.push(line.slice(2));
+      continue;
+    }
+
+    flushBullets();
+
+    if (line.startsWith("### ")) {
+      nodes.push({
+        type: "HEADING",
+        nodes: [{ type: "TEXT", textData: { text: line.slice(4), decorations: [] } }],
+        headingData: { level: 3, textStyle: { textAlignment: "AUTO" } },
+      });
+      nodes.push({ type: "PARAGRAPH" });
+    } else if (line.startsWith("## ")) {
+      nodes.push({
+        type: "HEADING",
+        nodes: [{ type: "TEXT", textData: { text: line.slice(3), decorations: [] } }],
+        headingData: { level: 2, textStyle: { textAlignment: "AUTO" } },
+      });
+      nodes.push({ type: "PARAGRAPH" });
+    } else {
+      nodes.push({
+        type: "PARAGRAPH",
+        nodes: [{ type: "TEXT", textData: { text: line, decorations: [] } }],
+        paragraphData: { textStyle: { textAlignment: "AUTO" } },
+      });
+      nodes.push({ type: "PARAGRAPH" });
+    }
+  }
+
+  flushBullets();
+
+  if (nodes.length > 0 && nodes[nodes.length - 1].type === "PARAGRAPH" && !nodes[nodes.length - 1].nodes) {
+    nodes.pop();
+  }
+
   return {
     title: cleanNoEmDash(title),
     memberId,
