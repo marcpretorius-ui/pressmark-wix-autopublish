@@ -1,0 +1,32 @@
+name: Pressmark Wix Auto Publish
+
+on:
+  schedule:
+    - cron: "0 18 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      run_date:
+        description: "Target date (YYYY-MM-DD) for manual test"
+        required: false
+        default: "2026-12-22"
+
+jobs:
+  publish-post:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run scheduled Wix publish script
+        env:
+          WIX_API_KEY: ${{ secrets.WIX_API_KEY }}
+          WIX_SITE_ID: "24bc1ed7-4ee0-4812-be41-a2f8f3daa69e"
+          WIX_MEMBER_ID: "334d52a9-2a98-462b-8394-ce1bd87653d5"
+          RUN_DATE: ${{ inputs.run_date || github.run_id }}
+        run: |
+          node scripts/publish-next-wix-post.mjs
