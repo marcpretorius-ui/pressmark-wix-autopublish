@@ -9,6 +9,13 @@ on:
         description: "Target date (YYYY-MM-DD) for manual test"
         required: false
         default: "2026-12-22"
+      publish_mode:
+        description: "draft or live"
+        required: false
+        default: "draft"
+
+permissions:
+  contents: write
 
 jobs:
   publish-post:
@@ -28,5 +35,16 @@ jobs:
           WIX_SITE_ID: "24bc1ed7-4ee0-4812-be41-a2f8f3daa69e"
           WIX_MEMBER_ID: "334d52a9-2a98-462b-8394-ce1bd87653d5"
           RUN_DATE: ${{ inputs.run_date || github.run_id }}
+          PUBLISH_MODE: ${{ inputs.publish_mode || 'draft' }}
         run: |
           node scripts/publish-next-wix-post.mjs
+
+      - name: Commit queue state change
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add queue published
+          if ! git diff --staged --quiet; then
+            git commit -m "chore: update Wix publish queue for ${RUN_DATE}"
+            git push
+          fi
